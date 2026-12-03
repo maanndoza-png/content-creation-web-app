@@ -2,11 +2,14 @@
 // Needs GEMINI_API_KEY (free) or ANTHROPIC_API_KEY in Supabase > Edge Functions > Secrets.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-const cors = {
+let cors: Record<string, string> = {};
+const corsFor = (req: Request) => ({
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  // allow whatever headers the browser's Supabase library sends
+  'Access-Control-Allow-Headers': req.headers.get('Access-Control-Request-Headers') ?? 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+  'Access-Control-Max-Age': '86400',
+});
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
 const MODEL = Deno.env.get('AI_MODEL') ?? 'claude-haiku-5-5';
 
@@ -16,16 +19,23 @@ async function askClaude(system: string, user: string) {
   const aKey = Deno.env.get('ANTHROPIC_API_KEY');
   let text = '';
   if (gKey) {
-    const model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest';
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': gKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 4000 } }),
-    });
-    if (r.status === 429) throw new Error('The free AI limit is busy right now. Please try again in a minute.');
-    if (!r.ok) throw new Error('AI request failed (' + r.status + '): ' + (await r.text()).slice(0, 300));
-    const d = await r.json();
-    text = (d.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+    const models = [...new Set([Deno.env.get('GEMINI_MODEL'), 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.8-flash'].filter(Boolean))] as string[];
+    let lastErr = '';
+    for (const model of models) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': gKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 } }),
+      });
+      if ([400, 404, 500, 503].includes(r.status)) { lastErr = model + ' ' + r.status + ': ' + (await r.text()).slice(0, 200); console.error('gemini', lastErr); continue; }
+      if (r.status === 429) throw new Error('The free AI limit is busy right now. Please try again in a minute.');
+      if (!r.ok) { const t = (await r.text()).slice(0, 300); console.error('gemini', model, r.status, t); throw new Error('AI request failed (' + r.status + '): ' + t); }
+      const d = await r.json();
+      text = (d.candidates?.[0]?.content?.parts ?? []).filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text ?? '').join('');
+      if (text) break;
+      lastErr = model + ' gave an empty answer';
+    }
+    if (!text) throw new Error(lastErr.includes('503') ? 'The free AI is very busy right now. Please try again in a minute.' : 'AI could not answer: ' + lastErr);
   } else if (aKey) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -53,6 +63,7 @@ const listingText = (l: Record<string, string>) =>
   `Title: ${l.title}\nCategory: ${l.category}\nLocation: ${l.location ?? ''}\nPrice: ${l.price ?? ''}\nDetails: ${l.details ?? ''}\nFeatures: ${l.features ?? ''}\nTarget buyer: ${l.target_buyer ?? ''}`;
 
 Deno.serve(async (req) => {
+  cors = corsFor(req);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const url = Deno.env.get('SUPABASE_URL')!;
@@ -96,6 +107,7 @@ Deno.serve(async (req) => {
     }
     return json({ error: 'Unknown action' }, 400);
   } catch (e) {
+    console.error('generate-content error', (e as Error).message);
     return json({ error: (e as Error).message }, 500);
   }
 });

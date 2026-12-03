@@ -149,7 +149,11 @@ function listingForm() {
 // ---------- CREATE (angles -> package -> visuals) ----------
 async function callAI(payload) {
   const { data, error } = await sb.functions.invoke('generate-content', { body: payload });
-  if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
+  if (error) {
+    let msg = error.name === 'FunctionsFetchError' ? 'Connection problem. Check your internet and try again.' : error.message;
+    try { msg = (await error.context.json()).error || msg; } catch {}
+    throw new Error(msg);
+  }
   if (data?.error) throw new Error(data.error);
   return data.pack;
 }
