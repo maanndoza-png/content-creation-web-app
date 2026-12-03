@@ -1,5 +1,5 @@
 // Dharma: turns a saved listing into angles, then a full content package.
-// Needs the ANTHROPIC_API_KEY secret (Supabase > Edge Functions > Secrets).
+// Needs GEMINI_API_KEY (free) or ANTHROPIC_API_KEY in Supabase > Edge Functions > Secrets.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -10,17 +10,34 @@ const cors = {
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
 const MODEL = Deno.env.get('AI_MODEL') ?? 'claude-haiku-5-5';
 
+// Uses Gemini (free tier, no billing) if GEMINI_API_KEY is set, otherwise Claude.
 async function askClaude(system: string, user: string) {
-  const key = Deno.env.get('ANTHROPIC_API_KEY');
-  if (!key) throw new Error('AI is not set up yet: add the ANTHROPIC_API_KEY secret in Supabase.');
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 3000, system, messages: [{ role: 'user', content: user }] }),
-  });
-  if (!r.ok) throw new Error('AI request failed (' + r.status + '): ' + (await r.text()).slice(0, 300));
-  const d = await r.json();
-  const text = (d.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+  const gKey = Deno.env.get('GEMINI_API_KEY');
+  const aKey = Deno.env.get('ANTHROPIC_API_KEY');
+  let text = '';
+  if (gKey) {
+    const model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest';
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': gKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 4000 } }),
+    });
+    if (r.status === 429) throw new Error('The free AI limit is busy right now. Please try again in a minute.');
+    if (!r.ok) throw new Error('AI request failed (' + r.status + '): ' + (await r.text()).slice(0, 300));
+    const d = await r.json();
+    text = (d.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+  } else if (aKey) {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': aKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 3000, system, messages: [{ role: 'user', content: user }] }),
+    });
+    if (!r.ok) throw new Error('AI request failed (' + r.status + '): ' + (await r.text()).slice(0, 300));
+    const d = await r.json();
+    text = (d.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+  } else {
+    throw new Error('AI is not set up yet: add the GEMINI_API_KEY secret in Supabase.');
+  }
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error('AI returned an unexpected answer. Please try again.');
   return JSON.parse(m[0]);

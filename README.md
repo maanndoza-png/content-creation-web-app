@@ -18,10 +18,10 @@ Listing content creator + lead and viewing booker for Philippine real estate age
 ## Backend (Supabase project "Dharma App", Singapore)
 - Tables: profiles, listings, content_packs, inquiries, bookings (row-level security on all)
 - Storage bucket: listing-photos
-- Edge function: generate-content (needs the `ANTHROPIC_API_KEY` secret)
+- Edge function: generate-content (needs `GEMINI_API_KEY` (free, from aistudio.google.com) or `ANTHROPIC_API_KEY`)
 - New agents get 3 free AI sessions (`profiles.ai_credits`); top up in the Supabase table editor.
 
 ## Setup checklist
-1. Supabase > Edge Functions > Secrets: add `ANTHROPIC_API_KEY`.
+1. Supabase > Edge Functions > Secrets: add `GEMINI_API_KEY`.
 2. Supabase > Authentication > URL Configuration: set Site URL to your live `app.html` address.
 3. Push this folder to GitHub, connect the repo to Cloudflare Pages (no build command, output folder `/`).
