@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2e1065">
+<title>Listings and viewings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,700;1,700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+</head>
+<body>
+<div id="root"><p class="hint" style="padding:40px;text-align:center">Loading…</p></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TZ = 'Asia/Manila';
+const slug = new URLSearchParams(location.search).get('a');
+let agent, listings = [], chosenListing = null, chosenSlot = null;
+
+// Manila is UTC+8 with no daylight saving.
+const manilaISO = (dateStr, hhmm) => new Date(`${dateStr}T${hhmm}:00+08:00`).toISOString();
+const todayManila = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const isoDow = (d) => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w === 0 ? 7 : w; };
+
+async function init() {
+  if (!slug) return ($('#root').innerHTML = '<div class="wrap"><div class="card">This page link is missing an agent name.</div></div>');
+  const { data } = await sb.from('profiles').select('id, full_name, business_name, tagline, phone, messenger_url, photo_url, slug, booking_days, booking_start, booking_end, slot_minutes').eq('slug', slug).maybeSingle();
+  if (!data) return ($('#root').innerHTML = '<div class="wrap"><div class="card">Agent page not found.</div></div>');
+  agent = data; document.title = (agent.business_name || agent.full_name) + ' · Listings';
+  const r = await sb.from('listings').select('id,title,category,location,price,details,features,photos').eq('owner', agent.id).eq('published', true).order('created_at', { ascending: false });
+  listings = r.data || [];
+  const pre = new URLSearchParams(location.search).get('l');
+  render(); if (pre && listings.find((l) => l.id === pre)) pickListing(pre);
+}
+
+function render() {
+  $('#root').innerHTML = `
+  <header class="hero">
+    <div style="max-width:860px;margin:0 auto">
+      <p style="color:var(--gl);font-weight:700;font-size:12px;letter-spacing:.16em">${esc(agent.business_name || 'REAL ESTATE')}</p>
+      <h1 style="font-size:30px;line-height:1.15;margin:8px 0">${esc(agent.full_name)}</h1>
+      ${agent.tagline ? `<p style="color:#e9ddff">${esc(agent.tagline)}</p>` : ''}
+      <div class="row" style="margin-top:16px">
+        <a class="btn" href="#ask">Inquire or book a viewing</a>
+        ${agent.phone ? `<a class="btn o" style="background:none;border-color:var(--go);color:var(--gl)" href="tel:${esc(agent.phone)}">Call ${esc(agent.phone)}</a>` : ''}
+        ${agent.messenger_url && /^https:\/\//.test(agent.messenger_url) ? `<a class="btn o" style="background:none;border-color:var(--go);color:var(--gl)" href="${esc(agent.messenger_url)}" target="_blank" rel="noopener">Messenger</a>` : ''}
+      </div>
+    </div>
+  </header>
+  <main class="wrap" style="padding-bottom:40px">
+    <h2 style="font-size:22px;margin:8px 0 14px">Available properties</h2>
+    ${listings.map((l) => `
+      <article class="card" style="padding:0;overflow:hidden">
+        ${l.photos[0] ? `<img src="${esc(l.photos[0])}" alt="${esc(l.title)}" style="width:100%;aspect-ratio:16/10;object-fit:cover;display:block">` : ''}
+        <div style="padding:16px">
+          <span class="tag">${esc(l.category)}</span>
+          <h3 style="font-size:19px;margin:8px 0 2px">${esc(l.title)}</h3>
+          <p class="hint">${esc(l.location || '')}</p>
+          ${l.price ? `<p style="font-weight:800;color:var(--pu);margin-top:6px">${esc(l.price)}</p>` : ''}
+          ${l.details ? `<p style="font-size:15px;margin-top:8px;white-space:pre-line">${esc(l.details)}</p>` : ''}
+          ${l.features ? `<p class="hint" style="margin-top:8px;white-space:pre-line">${esc(l.features)}</p>` : ''}
+          ${l.photos.length > 1 ? `<div class="photos" style="margin-top:10px">${l.photos.slice(1).map((p) => `<img src="${esc(p)}" alt="" loading="lazy">`).join('')}</div>` : ''}
+          <button class="btn p w" style="margin-top:14px" data-pick="${l.id}">Inquire about this</button>
+        </div>
+      </article>`).join('') || '<div class="card"><p class="hint">No properties posted yet. You can still send an inquiry below.</p></div>'}
+
+    <form class="card" id="ask" style="scroll-margin-top:12px">
+      <h2 style="font-size:22px">Inquire or book a viewing</h2>
+      <label for="qL">Property</label>
+      <select id="qL"><option value="">General inquiry</option>${listings.map((l) => `<option value="${l.id}">${esc(l.title)}</option>`).join('')}</select>
+      <label for="qN">Your name *</label><input id="qN" required maxlength="120" autocomplete="name">
+      <label for="qP">Mobile number *</label><input id="qP" type="tel" required maxlength="40" autocomplete="tel">
+      <label for="qE">Email (optional)</label><input id="qE" type="email" maxlength="200" autocomplete="email">
+      <label for="qM">Message</label><textarea id="qM" maxlength="2000" placeholder="Hi! Available pa po ba? May I ask about…"></textarea>
+      <label style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="wantView" style="width:22px;height:22px"> I want to book a viewing</label>
+      <div id="viewBox" class="hidden">
+        <label for="qD">Date</label><select id="qD"></select>
+        <label>Time</label><div class="slots" id="slots"></div>
+      </div>
+      <p class="err" id="qErr"></p>
+      <button class="btn p w" style="margin-top:16px" id="qSend">Send</button>
+      <p class="hint" style="margin-top:10px">Your details go only to ${esc(agent.full_name)}.</p>
+    </form>
+  </main>
+  <footer style="text-align:center;padding:20px;font-size:12px;color:var(--mu)">Powered by <b style="color:var(--pu)">Dharma</b></footer>`;
+
+  document.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => pickListing(b.dataset.pick)));
+  const days = []; for (let i = 0; i < 21; i++) { const d = addDays(todayManila(), i); if (agent.booking_days.includes(isoDow(d))) days.push(d); }
+  $('#qD').innerHTML = days.map((d) => `<option value="${d}">${new Date(d + 'T00:00:00Z').toLocaleDateString('en-PH', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })}</option>`).join('');
+  $('#wantView').onchange = (e) => { $('#viewBox').classList.toggle('hidden', !e.target.checked); if (e.target.checked) loadSlots(); else chosenSlot = null; };
+  $('#qD').onchange = loadSlots;
+  $('#ask').onsubmit = send;
+}
+
+function pickListing(id) { $('#qL').value = id; $('#ask').scrollIntoView({ behavior: 'smooth' }); }
+
+async function loadSlots() {
+  const day = $('#qD').value; chosenSlot = null; if (!day) return ($('#slots').innerHTML = '<p class="hint">No viewing days set.</p>');
+  $('#slots').innerHTML = '<p class="hint">Checking…</p>';
+  const { data } = await sb.rpc('taken_slots', { agent_slug: slug, day });
+  const taken = new Set((data || []).map((t) => new Date(t).getTime()));
+  const [sh, sm] = agent.booking_start.split(':').map(Number), [eh, em] = agent.booking_end.split(':').map(Number);
+  const out = [];
+  for (let m = sh * 60 + sm; m + agent.slot_minutes <= eh * 60 + em; m += agent.slot_minutes) {
+    const hhmm = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    const iso = manilaISO(day, hhmm), t = Date.parse(iso);
+    const label = new Date(iso).toLocaleTimeString('en-PH', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+    out.push(`<button type="button" data-slot="${iso}" ${taken.has(t) || t < Date.now() + 3600e3 ? 'disabled' : ''}>${label}</button>`);
+  }
+  $('#slots').innerHTML = out.join('') || '<p class="hint">No times this day.</p>';
+  document.querySelectorAll('[data-slot]').forEach((b) => (b.onclick = () => { chosenSlot = b.dataset.slot; document.querySelectorAll('[data-slot]').forEach((x) => x.classList.toggle('sel', x === b)); }));
+}
+
+async function send(e) {
+  e.preventDefault(); $('#qErr').textContent = '';
+  if ($('#wantView').checked && !chosenSlot) return ($('#qErr').textContent = 'Please pick a viewing time.');
+  const b = $('#qSend'); b.disabled = true;
+  const { error } = await sb.rpc('submit_inquiry', { agent_slug: slug, p_listing: $('#qL').value || null, p_name: $('#qN').value.trim(), p_phone: $('#qP').value.trim(), p_email: $('#qE').value.trim() || null, p_message: $('#qM').value.trim() || null, p_starts_at: $('#wantView').checked ? chosenSlot : null });
+  b.disabled = false;
+  if (error) { $('#qErr').textContent = error.message; if ($('#wantView').checked) loadSlots(); return; }
+  $('#ask').innerHTML = `<h2 style="font-size:22px">Salamat, ${esc($('#qN').value.trim())}!</h2><p style="margin-top:8px">${chosenSlot ? 'Your viewing is booked for <b>' + esc(new Date(chosenSlot).toLocaleString('en-PH', { timeZone: TZ, weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</b>. ' : ''}${esc(agent.full_name)} will contact you soon.</p>`;
+}
+init();
+</script>
+</body>
+</html>
