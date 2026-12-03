@@ -11,6 +11,13 @@ const app = $('#app');
 
 // ---------- AUTH ----------
 let signUp = false;
+$('#eye').onclick = () => {
+  const show = $('#aPass').type === 'password';
+  $('#aPass').type = show ? 'text' : 'password';
+  $('#eye').setAttribute('aria-pressed', String(show));
+  $('#eye').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  $('#eyeOpen').classList.toggle('hidden', show); $('#eyeShut').classList.toggle('hidden', !show);
+};
 $('#authSwap').onclick = (e) => { e.preventDefault(); signUp = !signUp; $('#nameWrap').classList.toggle('hidden', !signUp); $('#authBtn').textContent = signUp ? 'Create account' : 'Sign in'; $('#authSwapTxt').textContent = signUp ? 'Have an account?' : 'New here?'; $('#authSwap').textContent = signUp ? 'Sign in' : 'Create a free account'; };
 $('#forgot').onclick = async (e) => { e.preventDefault(); const email = $('#aEmail').value.trim(); if (!email) return ($('#authErr').textContent = 'Type your email first.'); await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }); toast('Reset link sent to your email'); };
 $('#authForm').onsubmit = async (e) => {
